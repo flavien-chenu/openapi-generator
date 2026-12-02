@@ -327,5 +327,15 @@ public class PolymorphismTests : TestBase
         Assert.That(text, Does.Not.Contain(" Kind { get; set; }"));
     }
 
+
+    // A record has one parent: a variant listed in two unions cannot derive from both.
+    [Test]
+    public void Variant_ListedInTwoUnions_ShouldBeReported()
+    {
+        var result = RunGenerator(Path.Combine(TestDataDirectory, "shared-variant-api.yaml"), CreateDefaultConfiguration());
+
+        Assert.That(result.Errors, Has.Some.Contains("Circle").And.Contains("Shape").And.Contains("Figure"));
+    }
+
     #endregion
 }

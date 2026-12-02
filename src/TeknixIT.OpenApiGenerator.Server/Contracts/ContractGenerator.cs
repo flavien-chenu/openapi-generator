@@ -641,6 +641,7 @@ internal sealed class ContractGenerator
     /// Builds a map from derived schema name → oneOf parent schema name.
     /// This allows resolving which abstract type a concrete type should inherit from.
     /// </summary>
+    /// <exception cref="System.InvalidOperationException">A schema is listed in two discriminated unions.</exception>
     private static Dictionary<string, string> BuildOneOfParentMap(Dictionary<string, SchemaMetadata> metadata)
     {
         var map = new Dictionary<string, string>();
@@ -657,6 +658,14 @@ internal sealed class ContractGenerator
 
             foreach (var derivedName in meta.DerivedTypeMapping.Values)
             {
+                // A record has one parent, and STJ reads the discriminator from that parent only.
+                if (map.TryGetValue(derivedName, out var otherParent) && otherParent != parentName)
+                {
+                    throw new System.InvalidOperationException(
+                        $"Schema '{derivedName}' is a variant of both '{otherParent}' and '{parentName}': " +
+                        "a variant belongs to one discriminated union only.");
+                }
+
                 map[derivedName] = parentName;
             }
         }
