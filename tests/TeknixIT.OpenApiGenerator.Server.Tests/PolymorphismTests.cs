@@ -296,4 +296,36 @@ public class PolymorphismTests : TestBase
     }
 
     #endregion
+
+    #region Plain object variants — a oneOf entry without allOf derives from the union
+
+    [Test]
+    public void PlainVariants_UnionShouldBeAnAbstractRecordWithoutBase()
+    {
+        var text = GetGeneratedSource(_result, "Shape.g.cs").SourceText.ToString();
+
+        AssertContainsLine(text, "public abstract record Shape;");
+        AssertContainsLine(text, "[JsonDerivedType(typeof(Circle), \"circle\")]");
+    }
+
+    [Test]
+    public void PlainVariant_ShouldInheritFromTheUnion()
+    {
+        var circle = GetGeneratedSource(_result, "Circle.g.cs").SourceText.ToString();
+        var rectangle = GetGeneratedSource(_result, "Rectangle.g.cs").SourceText.ToString();
+
+        AssertContainsLine(circle, "public sealed record Circle : Shape");
+        AssertContainsLine(rectangle, "public record Rectangle : Shape");
+    }
+
+    [Test]
+    public void PlainVariant_ShouldGenerateItsOwnPropertiesButNotTheDiscriminator()
+    {
+        var text = GetGeneratedSource(_result, "Circle.g.cs").SourceText.ToString();
+
+        Assert.That(text, Does.Contain(" Radius { get; set; }"));
+        Assert.That(text, Does.Not.Contain(" Kind { get; set; }"));
+    }
+
+    #endregion
 }

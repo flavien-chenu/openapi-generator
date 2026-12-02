@@ -41,6 +41,9 @@ internal sealed class ContractGenerator
         /// <summary>True if the schema is an allOf with $ref + inline fragment (Règle 2).</summary>
         public bool IsAllOfInherited { get; set; }
 
+        /// <summary>True if the schema is a plain object listed in a oneOf + discriminator, without allOf.</summary>
+        public bool IsOneOfVariant { get; set; }
+
         /// <summary>The $ref parent schema name from allOf.</summary>
         public string? AllOfParentName { get; set; }
 
@@ -203,7 +206,11 @@ internal sealed class ContractGenerator
         }
         else if (metadata?.IsAllOfInherited == true)
         {
-            GenerateConcreteInheritedRecord(sb, schemaName, schema, metadata);
+            GenerateConcreteInheritedRecord(sb, schemaName, schema, TypeUtils.GetAllOfInlineFragment(schema), metadata);
+        }
+        else if (metadata?.IsOneOfVariant == true)
+        {
+            GenerateConcreteInheritedRecord(sb, schemaName, schema, schema, metadata);
         }
         else
         {
@@ -249,10 +256,11 @@ internal sealed class ContractGenerator
 
     /// <summary>
     /// Generates a concrete record inheriting from the abstract discriminated type (Règle 2).
-    /// Only properties from the inline fragment are generated; inherited properties come from the parent.
-    /// The discriminant property (Règle 5) is excluded.
+    /// Only its own properties are generated (the allOf inline fragment, or the whole schema of a plain variant);
+    /// inherited properties come from the parent. The discriminant property (Règle 5) is excluded.
     /// </summary>
-    private void GenerateConcreteInheritedRecord(StringBuilder sb, string schemaName, IOpenApiSchema schema, SchemaMetadata metadata)
+    private void GenerateConcreteInheritedRecord(StringBuilder sb, string schemaName, IOpenApiSchema schema,
+        IOpenApiSchema? ownProperties, SchemaMetadata metadata)
     {
         var parentName = metadata.ResolvedParentName ?? metadata.AllOfParentName;
         var sealedModifier = metadata.IsSealed ? "sealed " : string.Empty;
@@ -265,11 +273,9 @@ internal sealed class ContractGenerator
         sb.AppendLine($"public {sealedModifier}{keyword} {SanitizeName(schemaName)}{parentSuffix}");
         sb.AppendLine("{");
 
-        // Get the inline fragment and generate only its properties
-        var inlineFragment = TypeUtils.GetAllOfInlineFragment(schema);
-        if (inlineFragment?.Properties != null)
+        if (ownProperties?.Properties != null)
         {
-            foreach (var property in inlineFragment.Properties)
+            foreach (var property in ownProperties.Properties)
             {
                 // Skip discriminant properties (Règle 5)
                 if (metadata.DiscriminatorPropertiesToSkip.Contains(property.Key))
@@ -277,7 +283,7 @@ internal sealed class ContractGenerator
                     continue;
                 }
 
-                var isRequired = inlineFragment.Required?.Contains(property.Key) ?? false;
+                var isRequired = ownProperties.Required?.Contains(property.Key) ?? false;
                 GenerateProperty(sb, property.Key, property.Value, isRequired);
             }
         }
@@ -501,6 +507,18 @@ internal sealed class ContractGenerator
 
             if (!meta.IsAllOfInherited)
             {
+                // A plain object listed in a oneOf + discriminator is a variant too: it derives from the union.
+                if (oneOfParentMap.TryGetValue(name, out var unionName)
+                    && schemas.TryGetValue(name, out var plain)
+                    && plain.AllOf is not { Count: > 0 }
+                    && plain.Properties is { Count: > 0 })
+                {
+                    meta.IsOneOfVariant = true;
+                    meta.ResolvedParentName = unionName;
+                    meta.IsSealed = !plain.AdditionalPropertiesAllowed;
+                    SkipDiscriminator(meta, plain, metadata[unionName]);
+                }
+
                 continue;
             }
 
@@ -522,17 +540,9 @@ internal sealed class ContractGenerator
                                         && parentMeta.DiscriminatorPropertyName != null)
             {
                 var inline = schemas.TryGetValue(name, out var s) ? TypeUtils.GetAllOfInlineFragment(s) : null;
-                if (inline?.Properties != null)
+                if (inline != null)
                 {
-                    var discriminatorPropName = parentMeta.DiscriminatorPropertyName;
-                    if (inline.Properties.TryGetValue(discriminatorPropName, out var propSchema))
-                    {
-                        // It's a discriminant property if it has an enum with exactly one value
-                        if (propSchema.Enum is { Count: 1 })
-                        {
-                            meta.DiscriminatorPropertiesToSkip.Add(discriminatorPropName);
-                        }
-                    }
+                    SkipDiscriminator(meta, inline, parentMeta);
                 }
             }
         }
@@ -576,6 +586,21 @@ internal sealed class ContractGenerator
         }
 
         return metadata;
+    }
+
+    /// <summary>
+    /// Marks the variant's discriminant property to be skipped (Règle 5): the one the union discriminates on, with an
+    /// enum of exactly one value. The serializer writes it from <c>[JsonDerivedType]</c>.
+    /// </summary>
+    private static void SkipDiscriminator(SchemaMetadata variant, IOpenApiSchema ownProperties, SchemaMetadata union)
+    {
+        if (union.DiscriminatorPropertyName is { } discriminator
+            && ownProperties.Properties != null
+            && ownProperties.Properties.TryGetValue(discriminator, out var propSchema)
+            && propSchema.Enum is { Count: 1 })
+        {
+            variant.DiscriminatorPropertiesToSkip.Add(discriminator);
+        }
     }
 
     /// <summary>
