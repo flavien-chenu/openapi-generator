@@ -107,3 +107,38 @@ components:
               type: [ integer, 'null' ]
             maxValue:
               type: [ integer, 'null' ]
+
+    Shape:
+      oneOf:
+        - $ref: '#/components/schemas/Circle'
+        - $ref: '#/components/schemas/Rectangle'
+      discriminator:
+        propertyName: kind
+        mapping:
+          circle: '#/components/schemas/Circle'
+          rectangle: '#/components/schemas/Rectangle'
+
+    Circle:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - radius
+      properties:
+        kind:
+          type: string
+          enum: [ circle ]
+        radius:
+          type: number
+
+    Rectangle:
+      type: object
+      required:
+        - kind
+        - width
+      properties:
+        kind:
+          type: string
+          enum: [ rectangle ]
+        width:
+          type: number
